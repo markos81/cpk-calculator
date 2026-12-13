@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Process Capability (Cp/Cpk) Calculator</title>
+<style>
+:root {
+  --bg: #0f1419;
+  --surface: #1a2332;
+  --surface2: #243044;
+  --border: #2d3a4f;
+  --text: #e7ecf3;
+  --muted: #8b9bb4;
+  --accent: #3b82f6;
+  --green: #22c55e;
+  --yellow: #eab308;
+  --red: #ef4444;
+  --input-bg: #0d1117;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body {
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.5;
+  min-height: 100vh;
+  padding: 1rem;
+}
+.container { max-width: 1100px; margin: 0 auto; }
+header {
+  text-align: center;
+  margin-bottom: 1.5rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+}
+header h1 { font-size: 1.5rem; font-weight: 600; }
+header p { color: var(--muted); font-size: 0.9rem; margin-top: 0.25rem; }
+.grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+}
+@media (max-width: 800px) {
+  .grid { grid-template-columns: 1fr; }
+}
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+}
+.card h2 {
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+  margin-bottom: 0.75rem;
+}
+label {
+  display: block;
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-bottom: 0.25rem;
+}
+textarea, input[type="number"], input[type="file"] {
+  width: 100%;
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text);
+  padding: 0.5rem 0.65rem;
+  font-size: 0.9rem;
+  font-family: inherit;
+}
+textarea { min-height: 140px; resize: vertical; font-family: ui-monospace, monospace; }
+input[type="number"] { -moz-appearance: textfield; }
+input[type="number"]::-webkit-outer-spin-button,
+input[type="number"]::-webkit-inner-spin-button { -webkit-appearance: none; }
+.specs {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+.btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+}
+button, .file-btn {
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 0.45rem 0.85rem;
+  border-radius: 6px;
+  font-size: 0.85rem;
+  cursor: pointer;
+  font-family: inherit;
+  transition: background 0.15s, border-color 0.15s;
+}
+button:hover, .file-btn:hover {
+  background: var(--border);
+  border-color: var(--muted);
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+button.primary:hover { filter: brightness(1.1); }
+.file-wrap { position: relative; overflow: hidden; display: inline-block; }
+.file-wrap input[type="file"] {
+  position: absolute;
+  left: 0; top: 0;
+  opacity: 0;
+  width: 100%; height: 100%;
+  cursor: pointer;
+}
+.stats-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+  gap: 0.5rem;
+}
+.stat {
+  background: var(--input-bg);
+  border-radius: 6px;
+  padding: 0.5rem 0.6rem;
+  text-align: center;
+}
+.stat .label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+.stat .value { font-size: 1.05rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.cap-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+  margin-top: 0.75rem;
+}
+@media (max-width: 500px) {
+  .cap-grid { grid-template-columns: 1fr; }
+}
+.cap-box {
+  background: var(--input-bg);
+  border-radius: 8px;
+  padding: 0.75rem;
+}
+.cap-box h3 { font-size: 0.8rem; color: var(--muted); margin-bottom: 0.5rem; }
+.cap-row {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.9rem;
+  padding: 0.15rem 0;
+  font-variant-numeric: tabular-nums;
+}
+.cap-row span:last-child { font-weight: 600; }
+.verdict {
+  margin-top: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-radius: 8px;
+  text-align: center;
+  font-weight: 600;
+  font-size: 1.05rem;
+}
+.verdict.capable { background: rgba(34,197,94,0.15); color: var(--green); border: 1px solid var(--green); }
+.verdict.marginal { background: rgba(234,179,8,0.15); color: var(--yellow); border: 1px solid var(--yellow); }
+.verdict.not-capable { background: rgba(239,68,68,0.15); color: var(--red); border: 1px solid var(--red); }
+.verdict.na { background: var(--surface2); color: var(--muted); border: 1px solid var(--border); }
+.msg {
+  margin-top: 0.5rem;
+  padding: 0.6rem;
+  background: var(--surface2);
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.charts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+@media (max-width: 800px) {
+  .charts { grid-template-columns: 1fr; }
+}
+.chart-wrap {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 1rem;
+}
+.chart-wrap h2 { margin-bottom: 0.5rem; }
+.canvas-box {
+  position: relative;
+  width: 100%;
+  height: 260px;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.oos {
+  display: flex;
+  gap: 1rem;
+  flex-wrap: wrap;
+  margin-top: 0.75rem;
+  font-size: 0.9rem;
+}
+.oos span { color: var(--muted); }
+.oos strong { color: var(--text); }
+footer {
+  text-align: center;
+  margin-top: 2rem;
+  padding-top: 1rem;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Process Capability Calculator</h1>
+    <p>Cp / Cpk / Pp / Ppk · within-subgroup σ from moving range</p>
+  </header>
+
+  <div class="grid">
+    <div class="card">
+      <h2>Data Input</h2>
+      <label for="data">Measurements (one per line, or comma/semicolon separated)</label>
+      <textarea id="data" placeholder="Paste values here…"></textarea>
+      <div class="btn-row">
+        <button type="button" id="btnSample">Load sample data</button>
+        <span class="file-wrap">
+          <button type="button" class="file-btn">Load CSV / TXT</button>
+          <input type="file" id="fileInput" accept=".csv,.txt,text/csv,text/plain">
+        </span>
+      </div>
+      <div class="specs">
+        <div>
+          <label for="lsl">LSL</label>
+          <input type="number" id="lsl" step="any" placeholder="Lower">
+        </div>
+        <div>
+          <label for="target">Target (opt.)</label>
+          <input type="number" id="target" step="any" placeholder="Nominal">
+        </div>
+        <div>
+          <label for="usl">USL</label>
+          <input type="number" id="usl" step="any" placeholder="Upper">
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Descriptive Statistics</h2>
+      <div class="stats-grid" id="statsGrid">
+        <div class="stat"><div class="label">n</div><div class="value" id="sN">—</div></div>
+        <div class="stat"><div class="label">Mean</div><div class="value" id="sMean">—</div></div>
+        <div class="stat"><div class="label">Median</div><div class="value" id="sMedian">—</div></div>
+        <div class="stat"><div class="label">s (n−1)</div><div class="value" id="sSd">—</div></div>
+        <div class="stat"><div class="label">σ within</div><div class="value" id="sWithin">—</div></div>
+        <div class="stat"><div class="label">Min</div><div class="value" id="sMin">—</div></div>
+        <div class="stat"><div class="label">Max</div><div class="value" id="sMax">—</div></div>
+        <div class="stat"><div class="label">MR̄</div><div class="value" id="sMR">—</div></div>
+      </div>
+      <div class="oos">
+        <div><span>Observed OOS:</span> <strong id="obsOos">—</strong></div>
+        <div><span>Expected OOS (normal):</span> <strong id="expOos">—</strong></div>
+      </div>
+      <div id="msg" class="msg" style="display:none"></div>
+    </div>
+  </div>
+
+  <div class="card" style="margin-top:1rem">
+    <h2>Capability Indices</h2>
+    <div class="cap-grid">
+      <div class="cap-box">
+        <h3>Potential (within) — Cp / Cpk</h3>
+        <div class="cap-row"><span>Cp</span><span id="vCp">—</span></div>
+        <div class="cap-row"><span>Cpl</span><span id="vCpl">—</span></div>
+        <div class="cap-row"><span>Cpu</span><span id="vCpu">—</span></div>
+        <div class="cap-row"><span>Cpk</span><span id="vCpk">—</span></div>
+      </div>
+      <div class="cap-box">
+        <h3>Overall — Pp / Ppk</h3>
+        <div class="cap-row"><span>Pp</span><span id="vPp">—</span></div>
+        <div class="cap-row"><span>Ppl</span><span id="vPpl">—</span></div>
+        <div class="cap-row"><span>Ppu</span><span id="vPpu">—</span></div>
+        <div class="cap-row"><span>Ppk</span><span id="vPpk">—</span></div>
+      </div>
+    </div>
+    <div id="verdict" class="verdict na">Enter data and specification limits</div>
+    <div class="btn-row">
+      <button type="button" class="primary" id="btnCopy">Copy summary</button>
+      <button type="button" id="btnCsv">Download CSV</button>
+    </div>
+  </div>
+
+  <div class="charts">
+    <div class="chart-wrap">
+      <h2>Run Chart</h2>
+      <div class="canvas-box"><canvas id="runChart"></canvas></div>
+    </div>
+    <div class="chart-wrap">
+      <h2>Histogram</h2>
+      <div class="canvas-box"><canvas id="histChart"></canvas></div>
+    </div>
+  </div>
+
+  <footer>Built with Grok</footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const dataEl = document.getElementById('data');
+  const lslEl = document.getElementById('lsl');
+  const uslEl = document.getElementById('usl');
+  const targetEl = document.getElementById('target');
+  const fileInput = document.getElementById('fileInput');
+  const msgEl = document.getElementById('msg');
+  const verdictEl = document.getElementById('verdict');
+  const runCanvas = document.getElementById('runChart');
+  const histCanvas = document.getElementById('histChart');
+
+  const SAMPLE = [
+    503.5, 504.4, 504.5, 505.2, 505.1, 501.1, 500.6, 502.4, 501.2, 497.1,
+    497.8, 497.6, 498.0, 500.7, 501.0, 499.7, 498.2, 499.2, 500.1, 500.5,
+    501.5, 504.4, 500.5, 499.6, 501.6, 501.9, 498.9, 499.7, 501.2, 503.8,
+    501.2, 501.7, 501.5, 500.2, 501.4, 500.1, 499.0, 500.0, 496.4, 498.0,
+    498.6, 500.8, 498.5, 499.0, 500.5, 501.6, 498.6, 499.4, 498.2, 497.7,
+    499.4, 495.6, 496.6, 500.4, 499.2, 497.6, 497.9, 499.0, 497.2, 499.0
+  ];
+
+  function parseData(text) {
+    if (!text || !text.trim()) return [];
+    const tokens = text.split(/[\s,;]+/);
+    const vals = [];
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i].trim();
+      if (!t) continue;
+      const n = Number(t);
+      if (Number.isFinite(n)) vals.push(n);
+    }
+    return vals;
+  }
+
+  function mean(arr) {
+    let s = 0;
+    for (let i = 0; i < arr.length; i++) s += arr[i];
+    return s / arr.length;
+  }
+
+  function median(arr) {
+    const a = arr.slice().sort((x, y) => x - y);
+    const m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  }
+
+  function sampleSd(arr, mu) {
+    if (arr.length < 2) return NaN;
+    let ss = 0;
+    for (let i = 0; i < arr.length; i++) {
+      const d = arr[i] - mu;
+      ss += d * d;
+    }
+    return Math.sqrt(ss / (arr.length - 1));
+  }
+
+  function movingRangeBar(arr) {
+    if (arr.length < 2) return NaN;
+    let sum = 0;
+    for (let i = 1; i < arr.length; i++) sum += Math.abs(arr[i] - arr[i - 1]);
+    return sum / (arr.length - 1);
+  }
+
+  // Approximate erf via Abramowitz & Stegun 7.1.26
+  function erf(x) {
+    const sign = x < 0 ? -1 : 1;
+    x = Math.abs(x);
+    const a1 = 0.254829592, a2 = -0.284496736, a3 = 1.421413741;
+    const a4 = -1.453152027, a5 = 1.061405429, p = 0.3275911;
+    const t = 1 / (1 + p * x);
+    const y = 1 - (((((a5 * t + a4) * t) + a3) * t + a2) * t + a1) * t * Math.exp(-x * x);
+    return sign * y;
+  }
+
+  function normCdf(z) {
+    return 0.5 * (1 + erf(z / Math.SQRT2));
+  }
+
+  function fmt(v, d) {
+    if (v == null || !Number.isFinite(v)) return '—';
+    if (d == null) d = 4;
+    return v.toFixed(d);
+  }
+
+  function fmtPct(v) {
+    if (v == null || !Number.isFinite(v)) return '—';
+    return (v * 100).toFixed(3) + '%';
+  }
+
+  function setText(id, t) {
+    document.getElementById(id).textContent = t;
+  }
+
+  let lastState = null;
+
+  function compute() {
+    const vals = parseData(dataEl.value);
+    const n = vals.length;
+    const lslRaw = lslEl.value.trim();
+    const uslRaw = uslEl.value.trim();
+    const tgtRaw = targetEl.value.trim();
+    const hasLsl = lslRaw !== '' && Number.isFinite(Number(lslRaw));
+    const hasUsl = uslRaw !== '' && Number.isFinite(Number(uslRaw));
+    const hasTgt = tgtRaw !== '' && Number.isFinite(Number(tgtRaw));
+    const lsl = hasLsl ? Number(lslRaw) : NaN;
+    const usl = hasUsl ? Number(uslRaw) : NaN;
+    const target = hasTgt ? Number(tgtRaw) : NaN;
+
+    const state = {
+      vals, n, lsl, usl, target, hasLsl, hasUsl, hasTgt,
+      mu: NaN, med: NaN, sd: NaN, mrBar: NaN, sigmaW: NaN,
+      min: NaN, max: NaN,
+      cp: NaN, cpl: NaN, cpu: NaN, cpk: NaN,
+      pp: NaN, ppl: NaN, ppu: NaN, ppk: NaN,
+      obsOos: NaN, expOos: NaN,
+      message: null, verdict: null, verdictClass: 'na'
+    };
+
+    if (n < 2) {
+      state.message = n === 0
+        ? 'Enter at least 2 numeric measurements to compute capability.'
+        : 'Need at least 2 values for standard deviation and moving range.';
+      applyState(state);
+      return;
+    }
+
+    state.mu = mean(vals);
+    state.med = median(vals);
+    state.sd = sampleSd(vals, state.mu);
+    state.mrBar = movingRangeBar(vals);
+    state.sigmaW = state.mrBar / 1.128;
+    state.min = Math.min.apply(null, vals);
+    state.max = Math.max.apply(null, vals);
+
+    const zeroVar = state.sd === 0 || state.sigmaW === 0;
+
+    if (hasLsl && hasUsl && lsl >= usl) {
+      state.message = 'LSL must be strictly less than USL.';
+      applyState(state);
+      return;
+    }
+
+    if (!hasLsl && !hasUsl) {
+      state.message = 'Enter LSL and/or USL to compute capability indices.';
+    } else if (zeroVar) {
+      state.message = 'Zero variation detected — capability indices undefined.';
+    } else {
+      const sw = state.sigmaW;
+      const so = state.sd;
+
+      if (hasLsl && hasUsl) {
+        state.cp = (usl - lsl) / (6 * sw);
+        state.pp = (usl - lsl) / (6 * so);
+      }
+      if (hasLsl) {
+        state.cpl = (state.mu - lsl) / (3 * sw);
+        state.ppl = (state.mu - lsl) / (3 * so);
+      }
+      if (hasUsl) {
+        state.cpu = (usl - state.mu) / (3 * sw);
+        state.ppu = (usl - state.mu) / (3 * so);
+      }
+      if (Number.isFinite(state.cpl) && Number.isFinite(state.cpu)) {
+        state.cpk = Math.min(state.cpl, state.cpu);
+      } else if (Number.isFinite(state.cpl)) {
+        state.cpk = state.cpl;
+      } else if (Number.isFinite(state.cpu)) {
+        state.cpk = state.cpu;
+      }
+      if (Number.isFinite(state.ppl) && Number.isFinite(state.ppu)) {
+        state.ppk = Math.min(state.ppl, state.ppu);
+      } else if (Number.isFinite(state.ppl)) {
+        state.ppk = state.ppl;
+      } else if (Number.isFinite(state.ppu)) {
+        state.ppk = state.ppu;
+      }
+
+      if (Number.isFinite(state.cpk)) {
+        if (state.cpk >= 1.33) {
+          state.verdict = 'Capable (Cpk ≥ 1.33)';
+          state.verdictClass = 'capable';
+        } else if (state.cpk >= 1.0) {
+          state.verdict = 'Marginal (1.00 ≤ Cpk < 1.33)';
+          state.verdictClass = 'marginal';
+        } else {
+          state.verdict = 'Not capable (Cpk < 1.00)';
+          state.verdictClass = 'not-capable';
+        }
+      }
+    }
+
+    // Observed OOS
+    if (hasLsl || hasUsl) {
+      let oos = 0;
+      for (let i = 0; i < n; i++) {
+        const v = vals[i];
+        if ((hasLsl && v < lsl) || (hasUsl && v > usl)) oos++;
+      }
+      state.obsOos = oos / n;
+    }
+
+    // Expected OOS under normality (overall sd)
+    if ((hasLsl || hasUsl) && state.sd > 0) {
+      let p = 0;
+      if (hasLsl) p += normCdf((lsl - state.mu) / state.sd);
+      if (hasUsl) p += 1 - normCdf((usl - state.mu) / state.sd);
+      state.expOos = Math.min(1, Math.max(0, p));
+    }
+
+    applyState(state);
+  }
+
+  function applyState(s) {
+    lastState = s;
+    setText('sN', s.n ? String(s.n) : '—');
+    setText('sMean', fmt(s.mu, 4));
+    setText('sMedian', fmt(s.med, 4));
+    setText('sSd', fmt(s.sd, 4));
+    setText('sWithin', fmt(s.sigmaW, 4));
+    setText('sMin', fmt(s.min, 4));
+    setText('sMax', fmt(s.max, 4));
+    setText('sMR', fmt(s.mrBar, 4));
+
+    setText('vCp', fmt(s.cp, 3));
+    setText('vCpl', fmt(s.cpl, 3));
+    setText('vCpu', fmt(s.cpu, 3));
+    setText('vCpk', fmt(s.cpk, 3));
+    setText('vPp', fmt(s.pp, 3));
+    setText('vPpl', fmt(s.ppl, 3));
+    setText('vPpu', fmt(s.ppu, 3));
+    setText('vPpk', fmt(s.ppk, 3));
+
+    setText('obsOos', fmtPct(s.obsOos));
+    setText('expOos', fmtPct(s.expOos));
+
+    if (s.message) {
+      msgEl.style.display = 'block';
+      msgEl.textContent = s.message;
+    } else {
+      msgEl.style.display = 'none';
+      msgEl.textContent = '';
+    }
+
+    verdictEl.className = 'verdict ' + s.verdictClass;
+    verdictEl.textContent = s.verdict || (s.message ? '—' : 'Enter data and specification limits');
+
+    drawRunChart(s);
+    drawHistChart(s);
+  }
+
+  function setupCanvas(canvas) {
+    const parent = canvas.parentElement;
+    const dpr = window.devicePixelRatio || 1;
+    const w = parent.clientWidth;
+    const h = parent.clientHeight;
+    canvas.width = Math.max(1, Math.floor(w * dpr));
+    canvas.height = Math.max(1, Math.floor(h * dpr));
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    const ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h };
+  }
+
+  function drawRunChart(s) {
+    const { ctx, w, h } = setupCanvas(runCanvas);
+    ctx.clearRect(0, 0, w, h);
+    const pad = { t: 16, r: 12, b: 28, l: 48 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, w, h);
+
+    if (!s.vals || s.vals.length < 1) {
+      ctx.fillStyle = '#8b9bb4';
+      ctx.font = '13px system-ui,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('No data', w / 2, h / 2);
+      return;
+    }
+
+    const vals = s.vals;
+    let yMin = s.min;
+    let yMax = s.max;
+    if (s.hasLsl) { yMin = Math.min(yMin, s.lsl); yMax = Math.max(yMax, s.lsl); }
+    if (s.hasUsl) { yMin = Math.min(yMin, s.usl); yMax = Math.max(yMax, s.usl); }
+    if (s.hasTgt) { yMin = Math.min(yMin, s.target); yMax = Math.max(yMax, s.target); }
+    if (Number.isFinite(s.mu)) { yMin = Math.min(yMin, s.mu); yMax = Math.max(yMax, s.mu); }
+    const range = yMax - yMin || 1;
+    yMin -= range * 0.08;
+    yMax += range * 0.08;
+
+    const xScale = (i) => pad.l + (vals.length === 1 ? pw / 2 : (i / (vals.length - 1)) * pw);
+    const yScale = (v) => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+
+    // Grid
+    ctx.strokeStyle = '#243044';
+    ctx.lineWidth = 1;
+    const ticks = 5;
+    ctx.font = '11px system-ui,sans-serif';
+    ctx.fillStyle = '#8b9bb4';
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i <= ticks; i++) {
+      const v = yMin + (i / ticks) * (yMax - yMin);
+      const y = yScale(v);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + pw, y);
+      ctx.stroke();
+      ctx.fillText(v.toFixed(2), pad.l - 6, y);
+    }
+
+    function hLine(val, color, dash) {
+      if (!Number.isFinite(val)) return;
+      const y = yScale(val);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(dash || []);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + pw, y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (s.hasLsl) hLine(s.lsl, '#ef4444', [4, 3]);
+    if (s.hasUsl) hLine(s.usl, '#ef4444', [4, 3]);
+    if (s.hasTgt) hLine(s.target, '#3b82f6', [6, 3]);
+    if (Number.isFinite(s.mu)) hLine(s.mu, '#eab308', []);
+
+    // Line
+    ctx.strokeStyle = '#8b9bb4';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    for (let i = 0; i < vals.length; i++) {
+      const x = xScale(i);
+      const y = yScale(vals[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Points
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      const out = (s.hasLsl && v < s.lsl) || (s.hasUsl && v > s.usl);
+      ctx.beginPath();
+      ctx.arc(xScale(i), yScale(v), 3.5, 0, Math.PI * 2);
+      ctx.fillStyle = out ? '#ef4444' : '#22c55e';
+      ctx.fill();
+    }
+
+    // Axis labels
+    ctx.fillStyle = '#8b9bb4';
+    ctx.font = '11px system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Observation order', pad.l + pw / 2, h - 14);
+  }
+
+  function drawHistChart(s) {
+    const { ctx, w, h } = setupCanvas(histCanvas);
+    ctx.clearRect(0, 0, w, h);
+    const pad = { t: 16, r: 12, b: 28, l: 40 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+
+    ctx.fillStyle = '#0d1117';
+    ctx.fillRect(0, 0, w, h);
+
+    if (!s.vals || s.vals.length < 2) {
+      ctx.fillStyle = '#8b9bb4';
+      ctx.font = '13px system-ui,sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('Need ≥ 2 values', w / 2, h / 2);
+      return;
+    }
+
+    const vals = s.vals;
+    const n = vals.length;
+    // Sturges bin count, clamp reasonably
+    let k = Math.ceil(Math.log2(n) + 1);
+    k = Math.max(5, Math.min(k, 30));
+    // Also consider sqrt rule
+    const kSqrt = Math.ceil(Math.sqrt(n));
+    k = Math.round((k + kSqrt) / 2);
+    k = Math.max(5, Math.min(k, 25));
+
+    let xMin = s.min;
+    let xMax = s.max;
+    if (s.hasLsl) { xMin = Math.min(xMin, s.lsl); xMax = Math.max(xMax, s.lsl); }
+    if (s.hasUsl) { xMin = Math.min(xMin, s.usl); xMax = Math.max(xMax, s.usl); }
+    if (s.hasTgt) { xMin = Math.min(xMin, s.target); xMax = Math.max(xMax, s.target); }
+    const dataRange = xMax - xMin || 1;
+    xMin -= dataRange * 0.05;
+    xMax += dataRange * 0.05;
+    const binWidth = (xMax - xMin) / k;
+
+    const counts = new Array(k).fill(0);
+    for (let i = 0; i < n; i++) {
+      let idx = Math.floor((vals[i] - xMin) / binWidth);
+      if (idx < 0) idx = 0;
+      if (idx >= k) idx = k - 1;
+      counts[idx]++;
+    }
+    const maxCount = Math.max.apply(null, counts) || 1;
+
+    const xScale = (v) => pad.l + ((v - xMin) / (xMax - xMin)) * pw;
+    const yScale = (c) => pad.t + ph - (c / maxCount) * ph * 0.92;
+
+    // Bars
+    for (let i = 0; i < k; i++) {
+      const x0 = xScale(xMin + i * binWidth);
+      const x1 = xScale(xMin + (i + 1) * binWidth);
+      const y = yScale(counts[i]);
+      const bh = pad.t + ph - y;
+      ctx.fillStyle = 'rgba(59,130,246,0.45)';
+      ctx.strokeStyle = 'rgba(59,130,246,0.8)';
+      ctx.lineWidth = 1;
+      ctx.fillRect(x0, y, Math.max(1, x1 - x0 - 1), bh);
+      ctx.strokeRect(x0, y, Math.max(1, x1 - x0 - 1), bh);
+    }
+
+    // Normal curve overlay scaled to histogram
+    if (s.sd > 0 && Number.isFinite(s.mu)) {
+      const area = n * binWidth;
+      ctx.strokeStyle = '#eab308';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      const steps = 120;
+      for (let i = 0; i <= steps; i++) {
+        const x = xMin + (i / steps) * (xMax - xMin);
+        const z = (x - s.mu) / s.sd;
+        const dens = Math.exp(-0.5 * z * z) / (s.sd * Math.sqrt(2 * Math.PI));
+        const yCount = dens * area;
+        const px = xScale(x);
+        const py = yScale(yCount);
+        if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+
+    function vLine(val, color, dash) {
+      if (!Number.isFinite(val)) return;
+      const x = xScale(val);
+      if (x < pad.l || x > pad.l + pw) return;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash(dash || []);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.t);
+      ctx.lineTo(x, pad.t + ph);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (s.hasLsl) vLine(s.lsl, '#ef4444', [4, 3]);
+    if (s.hasUsl) vLine(s.usl, '#ef4444', [4, 3]);
+    if (s.hasTgt) vLine(s.target, '#3b82f6', [6, 3]);
+    if (Number.isFinite(s.mu)) vLine(s.mu, '#22c55e', []);
+
+    // X axis labels
+    ctx.fillStyle = '#8b9bb4';
+    ctx.font = '11px system-ui,sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const labelCount = 5;
+    for (let i = 0; i <= labelCount; i++) {
+      const v = xMin + (i / labelCount) * (xMax - xMin);
+      ctx.fillText(v.toFixed(1), xScale(v), pad.t + ph + 6);
+    }
+  }
+
+  function buildSummary() {
+    const s = lastState;
+    if (!s || s.n < 2) return 'No valid results yet.';
+    const lines = [
+      'Process Capability Summary',
+      '==========================',
+      'n = ' + s.n,
+      'Mean = ' + fmt(s.mu, 6),
+      'Median = ' + fmt(s.med, 6),
+      'Sample SD (n-1) = ' + fmt(s.sd, 6),
+      'MR-bar = ' + fmt(s.mrBar, 6),
+      'Sigma within (MR-bar/1.128) = ' + fmt(s.sigmaW, 6),
+      'Min = ' + fmt(s.min, 6),
+      'Max = ' + fmt(s.max, 6),
+      '',
+      'LSL = ' + (s.hasLsl ? s.lsl : 'n/a'),
+      'Target = ' + (s.hasTgt ? s.target : 'n/a'),
+      'USL = ' + (s.hasUsl ? s.usl : 'n/a'),
+      '',
+      'Cp  = ' + fmt(s.cp, 4),
+      'Cpl = ' + fmt(s.cpl, 4),
+      'Cpu = ' + fmt(s.cpu, 4),
+      'Cpk = ' + fmt(s.cpk, 4),
+      'Pp  = ' + fmt(s.pp, 4),
+      'Ppl = ' + fmt(s.ppl, 4),
+      'Ppu = ' + fmt(s.ppu, 4),
+      'Ppk = ' + fmt(s.ppk, 4),
+      '',
+      'Observed % OOS = ' + fmtPct(s.obsOos),
+      'Expected % OOS (normal) = ' + fmtPct(s.expOos),
+      '',
+      'Verdict: ' + (s.verdict || s.message || 'n/a')
+    ];
+    return lines.join('\n');
+  }
+
+  document.getElementById('btnSample').addEventListener('click', function () {
+    dataEl.value = SAMPLE.join('\n');
+    lslEl.value = '495';
+    targetEl.value = '500';
+    uslEl.value = '505';
+    compute();
+  });
+
+  fileInput.addEventListener('change', function () {
+    const f = fileInput.files && fileInput.files[0];
+    if (!f) return;
+    const reader = new FileReader();
+    reader.onload = function () {
+      dataEl.value = String(reader.result || '');
+      compute();
+    };
+    reader.readAsText(f);
+    fileInput.value = '';
+  });
+
+  document.getElementById('btnCopy').addEventListener('click', function () {
+    const text = buildSummary();
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(function () {
+        const btn = document.getElementById('btnCopy');
+        const old = btn.textContent;
+        btn.textContent = 'Copied!';
+        setTimeout(function () { btn.textContent = old; }, 1200);
+      }).catch(function () {
+        fallbackCopy(text);
+      });
+    } else {
+      fallbackCopy(text);
+    }
+  });
+
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch (e) {}
+    document.body.removeChild(ta);
+  }
+
+  document.getElementById('btnCsv').addEventListener('click', function () {
+    const s = lastState;
+    if (!s || !s.vals || !s.vals.length) return;
+    const rows = ['value,in_spec'];
+    for (let i = 0; i < s.vals.length; i++) {
+      const v = s.vals[i];
+      const inSpec = !((s.hasLsl && v < s.lsl) || (s.hasUsl && v > s.usl));
+      rows.push(v + ',' + (inSpec ? 'yes' : 'no'));
+    }
+    const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'capability_data.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  });
+
+  ['input', 'change'].forEach(function (evt) {
+    dataEl.addEventListener(evt, compute);
+    lslEl.addEventListener(evt, compute);
+    uslEl.addEventListener(evt, compute);
+    targetEl.addEventListener(evt, compute);
+  });
+
+  let resizeTimer;
+  window.addEventListener('resize', function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      if (lastState) {
+        drawRunChart(lastState);
+        drawHistChart(lastState);
+      }
+    }, 100);
+  });
+
+  compute();
+})();
+</script>
+</body>
+</html>

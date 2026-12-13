@@ -1,0 +1,48 @@
+# Process Capability (Cp/Cpk) Calculator
+
+A single-file, dependency-free web app for computing process capability indices from measurement data—with live statistics, a run chart, and a histogram with normal curve overlay.
+
+**Live demo:** [https://markos81.github.io/cpk-calculator/](https://markos81.github.io/cpk-calculator/)
+
+## Features
+
+- Paste measurements or load a CSV/TXT file (one value per line, or comma/semicolon-separated)
+- Sample data for 500 g coffee bag net weights (LSL 495 / Target 500 / USL 505)
+- Live descriptive statistics: n, mean, median, sample SD, min, max, MR̄, σ_within
+- Capability indices: **Cp, Cpl, Cpu, Cpk** (within) and **Pp, Ppl, Ppu, Ppk** (overall)
+- Observed and expected % out of specification (normal approximation via erf)
+- Verdict banner: Capable (Cpk ≥ 1.33), Marginal, or Not capable
+- Run chart with LSL/USL/Target/mean lines; points colored in/out of spec
+- Histogram with sensible binning and scaled normal curve overlay
+- Copy summary and download CSV (value + in-spec flag)
+- Responsive dark UI; retina-ready Canvas charts; no CDN or build step
+
+## How to use
+
+1. Open `index.html` in a browser (or use the live demo).
+2. Paste measurements into the textarea, or load a `.csv` / `.txt` file. Optionally click **Load sample data**.
+3. Enter **LSL**, optional **Target**, and **USL**.
+4. Review statistics, indices, and charts as they update live.
+5. Use **Copy summary** or **Download CSV** to export results.
+
+## Formulas
+
+- **Within-subgroup sigma** is estimated from the average moving range of consecutive observations:
+
+\[
+\bar{MR} = \frac{1}{n-1}\sum_{i=2}^{n}|x_i - x_{i-1}|,\qquad
+\sigma_{\text{within}} = \frac{\bar{MR}}{1.128}
+\]
+
+(1.128 is the $d_2$ constant for subgroup size 2.)
+
+- **Cp / Cpk** use $\sigma_{\text{within}}$; **Pp / Ppk** use the overall sample standard deviation ($n-1$).
+- **Cpk** = $\min(\text{Cpl}, \text{Cpu})$ when both limits are defined; likewise for **Ppk**.
+
+## Built with
+
+Built with [Grok](https://x.ai/grok).
+
+## License
+
+MIT
