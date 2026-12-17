@@ -1,8 +1,23 @@
 # Process Capability (Cp/Cpk) Calculator
 
+![Cp/Cpk calculator with sample data](screenshot.png)
+
 A single-file, dependency-free web app for computing process capability indices from measurement data—with live statistics, a run chart, and a histogram with normal curve overlay.
 
 **Live demo:** [https://markos81.github.io/cpk-calculator/](https://markos81.github.io/cpk-calculator/)
+
+## Worked example
+
+Click **Load sample data** to load 60 net-weight measurements of 500 g coffee bags (LSL 495 / Target 500 / USL 505). The calculator reports:
+
+| Statistic | Value |
+|---|---:|
+| n | 60 |
+| Mean | 500.09 |
+| σ within (MR̄ / 1.128) | 1.32 |
+| Cp | 1.26 |
+| Cpk | 1.24 |
+| Verdict | Marginal (1.00 ≤ Cpk < 1.33) |
 
 ## Features
 
