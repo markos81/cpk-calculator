@@ -116,8 +116,10 @@ body {
   display: grid;
   grid-template-columns: minmax(320px, 380px) minmax(0, 1fr);
   gap: 1rem;
-  align-items: start;
+  align-items: stretch;
 }
+.input-card { display: flex; flex-direction: column; }
+.input-card textarea { flex: 1; }
 @media (max-width: 960px) {
   .workspace { grid-template-columns: 1fr; }
 }
@@ -589,7 +591,7 @@ footer {
 
   <main>
     <section class="workspace" aria-label="Data input and capability overview">
-      <div class="card">
+      <div class="card input-card">
         <div class="card-head">
           <h2>Data Input</h2>
           <span class="count-pill" id="dataCount">0 values</span>
@@ -1384,7 +1386,7 @@ footer {
     }
 
     const leftGutter = w < 460 ? 78 : 96;
-    const pad = { t: 16, r: 16, b: 28, l: leftGutter };
+    const pad = { t: 16, r: 28, b: 28, l: leftGutter };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
 
@@ -1915,7 +1917,7 @@ footer {
     const { ctx, w, h } = setupCanvas(histCanvas);
     const p = getThemePalette();
     ctx.clearRect(0, 0, w, h);
-    const pad = { t: 16, r: 14, b: 30, l: 42 };
+    const pad = { t: 16, r: 28, b: 30, l: 46 };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
 
