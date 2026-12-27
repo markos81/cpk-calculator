@@ -30,6 +30,7 @@ Click **Load sample data** to load 60 net-weight measurements of 500 g coffee ba
 - Run chart with LSL/USL/Target/mean lines; points colored in/out of spec
 - Histogram with sensible binning and scaled normal curve overlay
 - Copy summary and download CSV (value + in-spec flag)
+- Automatic localStorage persistence across page reloads, with a Clear button to reset
 - Responsive dark UI; retina-ready Canvas charts; no CDN or build step
 
 ## How to use
@@ -38,7 +39,7 @@ Click **Load sample data** to load 60 net-weight measurements of 500 g coffee ba
 2. Paste measurements into the textarea, or load a `.csv` / `.txt` file. Optionally click **Load sample data**.
 3. Enter **LSL**, optional **Target**, and **USL**.
 4. Review statistics, indices, and charts as they update live.
-5. Use **Copy summary** or **Download CSV** to export results.
+5. Use **Copy summary** or **Download CSV** to export results, or **Clear** to reset inputs and saved state.
 
 ## Formulas
 
