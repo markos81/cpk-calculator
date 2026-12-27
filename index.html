@@ -237,6 +237,7 @@ footer {
           <button type="button" class="file-btn">Load CSV / TXT</button>
           <input type="file" id="fileInput" accept=".csv,.txt,text/csv,text/plain">
         </span>
+        <button type="button" id="btnClear">Clear</button>
       </div>
       <div class="specs">
         <div>
@@ -962,6 +963,17 @@ footer {
     };
     reader.readAsText(f);
     fileInput.value = '';
+  });
+
+  document.getElementById('btnClear').addEventListener('click', function () {
+    cancelPendingSave();
+    dataEl.value = '';
+    lslEl.value = '';
+    targetEl.value = '';
+    uslEl.value = '';
+    fileInput.value = '';
+    clearSavedState();
+    compute();
   });
 
   document.getElementById('btnCopy').addEventListener('click', function () {
