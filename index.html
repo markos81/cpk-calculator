@@ -901,15 +901,192 @@ footer {
     return 0.5 * (1 + erf(z / Math.SQRT2));
   }
 
+  function quantile(sorted, p) {
+    if (!sorted || !sorted.length) return NaN;
+    if (sorted.length === 1) return sorted[0];
+    const pos = (sorted.length - 1) * p;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    if (lo === hi) return sorted[lo];
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+  }
+
+  // Inverse standard normal CDF via Peter Acklam's rational approximation
+  function normInv(p) {
+    if (p <= 0 || p >= 1) return NaN;
+    const a1 = -39.69683028665376, a2 = 220.9460984245205, a3 = -275.9285104469687;
+    const a4 = 138.3577518672690, a5 = -30.66479806614716, a6 = 2.506628277459239;
+    const b1 = -54.47609879822406, b2 = 161.5858368580409, b3 = -155.6989798598866;
+    const b4 = 66.80131188771972, b5 = -13.28068155288572;
+    const c1 = -0.007784894002430293, c2 = -0.3223964580411365, c3 = -2.400758277161838;
+    const c4 = -2.549732539343734, c5 = 4.374664141464968, c6 = 2.938163982698783;
+    const d1 = 0.007784695709041462, d2 = 0.3224671290700398, d3 = 2.445134137142996;
+    const d4 = 3.754408661907416;
+    const pLow = 0.02425;
+    const pHigh = 1 - pLow;
+    let q, r;
+    if (p < pLow) {
+      q = Math.sqrt(-2 * Math.log(p));
+      return (((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) /
+        ((((d1 * q + d2) * q + d3) * q + d4) * q + 1);
+    }
+    if (p <= pHigh) {
+      q = p - 0.5;
+      r = q * q;
+      return (((((a1 * r + a2) * r + a3) * r + a4) * r + a5) * r + a6) * q /
+        (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1);
+    }
+    q = Math.sqrt(-2 * Math.log(1 - p));
+    return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) /
+      ((((d1 * q + d2) * q + d3) * q + d4) * q + 1);
+  }
+
+  function emptyDiagnostics() {
+    return {
+      q1: NaN,
+      q3: NaN,
+      mrSeries: [],
+      mrUcl: NaN,
+      mrOutCount: 0,
+      iUcl: NaN,
+      iLcl: NaN,
+      qqPoints: [],
+      qqR: NaN
+    };
+  }
+
+  function computeDiagnostics(vals, mu, sd, mrBar, sigmaW) {
+    const diag = emptyDiagnostics();
+    const n = vals.length;
+    if (n < 1) return diag;
+    const sorted = vals.slice().sort(function (a, b) { return a - b; });
+    diag.q1 = quantile(sorted, 0.25);
+    diag.q3 = quantile(sorted, 0.75);
+    if (n < 2) return diag;
+
+    const mrSeries = [];
+    for (let i = 1; i < n; i++) {
+      mrSeries.push(Math.abs(vals[i] - vals[i - 1]));
+    }
+    diag.mrSeries = mrSeries;
+    diag.mrUcl = Number.isFinite(mrBar) ? 3.267 * mrBar : NaN;
+    if (Number.isFinite(diag.mrUcl) && mrBar > 0) {
+      let out = 0;
+      for (let i = 0; i < mrSeries.length; i++) {
+        if (mrSeries[i] > diag.mrUcl) out++;
+      }
+      diag.mrOutCount = out;
+    }
+
+    if (Number.isFinite(mu) && Number.isFinite(sigmaW)) {
+      diag.iUcl = mu + 3 * sigmaW;
+      diag.iLcl = mu - 3 * sigmaW;
+    }
+
+    const qqPoints = [];
+    let sumZ = 0, sumX = 0;
+    for (let i = 0; i < n; i++) {
+      const p = (i + 1 - 0.375) / (n + 0.25);
+      const z = normInv(p);
+      const x = sorted[i];
+      const expected = Number.isFinite(mu) && Number.isFinite(sd) ? mu + sd * z : NaN;
+      qqPoints.push({ rank: i + 1, x: x, z: z, expected: expected });
+      sumZ += z;
+      sumX += x;
+    }
+    diag.qqPoints = qqPoints;
+
+    if (sd > 0) {
+      const meanZ = sumZ / n;
+      const meanX = sumX / n;
+      let num = 0, denZ = 0, denX = 0;
+      for (let i = 0; i < n; i++) {
+        const dz = qqPoints[i].z - meanZ;
+        const dx = qqPoints[i].x - meanX;
+        num += dz * dx;
+        denZ += dz * dz;
+        denX += dx * dx;
+      }
+      const den = Math.sqrt(denZ * denX);
+      if (den > 0) diag.qqR = num / den;
+    }
+    return diag;
+  }
+
   function fmt(v, d) {
     if (v == null || !Number.isFinite(v)) return '—';
     if (d == null) d = 4;
     return v.toFixed(d);
   }
 
+  function fmtAxis(v, span) {
+    if (!Number.isFinite(v)) return '—';
+    const s = Math.abs(span || 1);
+    let d = 2;
+    if (s >= 100) d = 1;
+    else if (s >= 1) d = 2;
+    else if (s >= 0.1) d = 3;
+    else if (s >= 0.01) d = 4;
+    else d = 5;
+    let out = v.toFixed(d);
+    if (Number(out) === 0) out = (0).toFixed(d);
+    return out;
+  }
+
   function fmtPct(v) {
     if (v == null || !Number.isFinite(v)) return '—';
     return (v * 100).toFixed(3) + '%';
+  }
+
+  function getThemePalette() {
+    if (uiPrefs.theme === 'light') {
+      return {
+        bg: '#f8fafc',
+        grid: '#e2e8f0',
+        axisText: '#5b6b82',
+        mutedText: '#64748b',
+        labelText: '#334155',
+        line: '#64748b',
+        barFill: 'rgba(37, 99, 235, 0.36)',
+        barStroke: 'rgba(37, 99, 235, 0.78)',
+        barHover: 'rgba(37, 99, 235, 0.62)',
+        accent: '#2563eb',
+        cyan: '#0284c7',
+        green: '#16a34a',
+        yellow: '#d97706',
+        red: '#dc2626',
+        oosFill: 'rgba(220, 38, 38, 0.075)',
+        specFill: 'rgba(22, 163, 74, 0.14)',
+        boxFill: 'rgba(37, 99, 235, 0.18)',
+        withinBand: 'rgba(2, 132, 199, 0.24)',
+        overallBand: 'rgba(217, 119, 6, 0.22)',
+        trackBg: 'rgba(148, 163, 184, 0.12)',
+        crosshair: 'rgba(51, 65, 85, 0.35)'
+      };
+    }
+    return {
+      bg: '#0d121a',
+      grid: '#1d2838',
+      axisText: '#8b9bb4',
+      mutedText: '#7c8ca6',
+      labelText: '#cbd5e1',
+      line: '#64748b',
+      barFill: 'rgba(59, 130, 246, 0.38)',
+      barStroke: 'rgba(59, 130, 246, 0.85)',
+      barHover: 'rgba(96, 165, 250, 0.68)',
+      accent: '#3b82f6',
+      cyan: '#38bdf8',
+      green: '#22c55e',
+      yellow: '#f59e0b',
+      red: '#ef4444',
+      oosFill: 'rgba(239, 68, 68, 0.09)',
+      specFill: 'rgba(34, 197, 94, 0.16)',
+      boxFill: 'rgba(59, 130, 246, 0.24)',
+      withinBand: 'rgba(56, 189, 248, 0.26)',
+      overallBand: 'rgba(245, 158, 11, 0.24)',
+      trackBg: 'rgba(148, 163, 184, 0.06)',
+      crosshair: 'rgba(226, 232, 240, 0.3)'
+    };
   }
 
   function setText(id, t) {
@@ -938,10 +1115,12 @@ footer {
       cp: NaN, cpl: NaN, cpu: NaN, cpk: NaN,
       pp: NaN, ppl: NaN, ppu: NaN, ppk: NaN,
       obsOos: NaN, expOos: NaN,
+      diag: emptyDiagnostics(),
       message: null, verdict: null, verdictClass: 'na'
     };
 
     if (n < 2) {
+      state.diag = computeDiagnostics(vals, NaN, NaN, NaN, NaN);
       state.message = n === 0
         ? 'Enter at least 2 numeric measurements to compute capability.'
         : 'Need at least 2 values for standard deviation and moving range.';
@@ -956,6 +1135,7 @@ footer {
     state.sigmaW = state.mrBar / 1.128;
     state.min = Math.min.apply(null, vals);
     state.max = Math.max.apply(null, vals);
+    state.diag = computeDiagnostics(vals, state.mu, state.sd, state.mrBar, state.sigmaW);
 
     const zeroVar = state.sd === 0 || state.sigmaW === 0;
 
@@ -1102,15 +1282,68 @@ footer {
     verdictEl.className = 'verdict ' + s.verdictClass;
     verdictEl.textContent = s.verdict || (s.message ? '—' : 'Enter data and specification limits');
 
-    drawRunChart(s);
-    drawHistChart(s);
+    updateChartBadges(s);
+    drawAllCharts(s);
+  }
+
+  const chartMeta = {
+    spreadChart: null,
+    runChart: null,
+    mrChart: null,
+    histChart: null,
+    qqChart: null
+  };
+
+  const hoverState = {
+    spreadChart: -1,
+    runChart: -1,
+    mrChart: -1,
+    histChart: -1,
+    qqChart: -1
+  };
+
+  function updateChartBadges(s) {
+    const spreadBadge = document.getElementById('spreadBadge');
+    const mrBadge = document.getElementById('mrBadge');
+    const qqBadge = document.getElementById('qqBadge');
+
+    if (s.n >= 2 && Number.isFinite(s.sigmaW) && Number.isFinite(s.sd)) {
+      const span = Math.max(s.sd * 6, s.sigmaW * 6, s.max - s.min || 1);
+      spreadBadge.textContent =
+        'Within 6σ = ' + fmtAxis(6 * s.sigmaW, span) +
+        ' · Overall 6σ = ' + fmtAxis(6 * s.sd, span);
+    } else {
+      spreadBadge.textContent = '—';
+    }
+
+    if (s.n >= 2 && Number.isFinite(s.diag.mrUcl)) {
+      const out = s.diag.mrOutCount;
+      const span = Math.max(s.diag.mrUcl, 1e-9);
+      mrBadge.textContent = 'UCL = ' + fmtAxis(s.diag.mrUcl, span) + ' · ' + out + ' OOC';
+      if (out > 0) {
+        mrBadge.className = 'chart-badge alert';
+      } else {
+        mrBadge.className = 'chart-badge ok';
+      }
+    } else {
+      mrBadge.textContent = '—';
+      mrBadge.className = 'chart-badge';
+    }
+
+    if (s.n >= 2 && Number.isFinite(s.diag.qqR)) {
+      qqBadge.textContent = 'r = ' + s.diag.qqR.toFixed(3);
+      qqBadge.className = 'chart-badge';
+    } else {
+      qqBadge.textContent = '—';
+      qqBadge.className = 'chart-badge';
+    }
   }
 
   function setupCanvas(canvas) {
     const parent = canvas.parentElement;
     const dpr = window.devicePixelRatio || 1;
-    const w = parent.clientWidth;
-    const h = parent.clientHeight;
+    const w = Math.max(1, parent.clientWidth);
+    const h = Math.max(1, parent.clientHeight);
     canvas.width = Math.max(1, Math.floor(w * dpr));
     canvas.height = Math.max(1, Math.floor(h * dpr));
     canvas.style.width = w + 'px';
@@ -1120,61 +1353,367 @@ footer {
     return { ctx, w, h };
   }
 
-  function drawRunChart(s) {
-    const { ctx, w, h } = setupCanvas(runCanvas);
+  function drawEmpty(ctx, w, h, text, p) {
+    ctx.fillStyle = p.mutedText;
+    ctx.font = '13px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, w / 2, h / 2);
+  }
+
+  function drawAllCharts(s) {
+    if (!s) return;
+    drawSpreadChart(s, hoverState.spreadChart);
+    drawRunChart(s, hoverState.runChart);
+    drawMrChart(s, hoverState.mrChart);
+    drawHistChart(s, hoverState.histChart);
+    drawQqChart(s, hoverState.qqChart);
+  }
+
+  function drawSpreadChart(s, hoverIdx) {
+    const { ctx, w, h } = setupCanvas(spreadCanvas);
+    const p = getThemePalette();
     ctx.clearRect(0, 0, w, h);
-    const pad = { t: 16, r: 12, b: 28, l: 48 };
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    if (!s.vals || s.vals.length < 2) {
+      chartMeta.spreadChart = null;
+      drawEmpty(ctx, w, h, 'Need ≥ 2 values', p);
+      return;
+    }
+
+    const leftGutter = w < 460 ? 78 : 96;
+    const pad = { t: 16, r: 16, b: 28, l: leftGutter };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
 
-    ctx.fillStyle = '#0d1117';
+    const wLow = Number.isFinite(s.diag.iLcl) ? s.diag.iLcl : NaN;
+    const wHigh = Number.isFinite(s.diag.iUcl) ? s.diag.iUcl : NaN;
+    const oLow = Number.isFinite(s.mu) && Number.isFinite(s.sd) ? s.mu - 3 * s.sd : NaN;
+    const oHigh = Number.isFinite(s.mu) && Number.isFinite(s.sd) ? s.mu + 3 * s.sd : NaN;
+
+    let xMin = s.min;
+    let xMax = s.max;
+    const refs = [wLow, wHigh, oLow, oHigh];
+    if (s.hasLsl) refs.push(s.lsl);
+    if (s.hasUsl) refs.push(s.usl);
+    if (s.hasTgt) refs.push(s.target);
+    for (let i = 0; i < refs.length; i++) {
+      if (Number.isFinite(refs[i])) {
+        xMin = Math.min(xMin, refs[i]);
+        xMax = Math.max(xMax, refs[i]);
+      }
+    }
+    const rawRange = xMax - xMin || 1;
+    xMin -= rawRange * 0.06;
+    xMax += rawRange * 0.06;
+    const span = xMax - xMin;
+    const xScale = function (v) { return pad.l + ((v - xMin) / span) * pw; };
+
+    // Out-of-spec background shading
+    if (s.hasLsl) {
+      const lx = xScale(s.lsl);
+      ctx.fillStyle = p.oosFill;
+      ctx.fillRect(pad.l, pad.t, Math.max(0, lx - pad.l), ph);
+    }
+    if (s.hasUsl) {
+      const ux = xScale(s.usl);
+      ctx.fillStyle = p.oosFill;
+      ctx.fillRect(ux, pad.t, Math.max(0, pad.l + pw - ux), ph);
+    }
+
+    // Track geometry
+    const tracks = [
+      { key: 'spec', label: 'Spec Limits' },
+      { key: 'obs', label: 'Observed' },
+      { key: 'within', label: 'Within ±3σ' },
+      { key: 'overall', label: 'Overall ±3σ' }
+    ];
+    const rowH = ph / tracks.length;
+    const hitTracks = [];
+
+    for (let i = 0; i < tracks.length; i++) {
+      const yTop = pad.t + i * rowH;
+      const yMid = yTop + rowH / 2;
+      if (i === hoverIdx) {
+        ctx.fillStyle = p.trackBg;
+        ctx.fillRect(pad.l, yTop + 1, pw, rowH - 2);
+      }
+      ctx.strokeStyle = p.grid;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, yTop + rowH);
+      ctx.lineTo(pad.l + pw, yTop + rowH);
+      ctx.stroke();
+
+      ctx.fillStyle = i === hoverIdx ? p.labelText : p.axisText;
+      ctx.font = (i === hoverIdx ? '600 ' : '500 ') + '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tracks[i].label, pad.l - 10, yMid);
+
+      hitTracks.push({
+        yTop: yTop,
+        yBot: yTop + rowH,
+        key: tracks[i].key,
+        label: tracks[i].label
+      });
+    }
+
+    // Vertical reference lines across all tracks
+    function vRef(val, color, dash, width) {
+      if (!Number.isFinite(val)) return;
+      const x = xScale(val);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width || 1.3;
+      ctx.setLineDash(dash || []);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.t);
+      ctx.lineTo(x, pad.t + ph);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    if (s.hasLsl) vRef(s.lsl, p.red, [4, 3], 1.4);
+    if (s.hasUsl) vRef(s.usl, p.red, [4, 3], 1.4);
+    if (s.hasTgt) vRef(s.target, p.accent, [5, 3], 1.3);
+    if (Number.isFinite(s.mu)) vRef(s.mu, p.green, [2, 3], 1.2);
+
+    // Track 0: Spec Limits
+    const y0 = pad.t + 0.5 * rowH;
+    const barH = Math.min(18, rowH * 0.46);
+    if (s.hasLsl && s.hasUsl && s.lsl < s.usl) {
+      const lx = xScale(s.lsl);
+      const ux = xScale(s.usl);
+      ctx.fillStyle = p.specFill;
+      ctx.fillRect(lx, y0 - barH / 2, ux - lx, barH);
+      ctx.strokeStyle = p.green;
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(lx, y0 - barH / 2, ux - lx, barH);
+      hitTracks[0].rows = [
+        ['LSL', fmtAxis(s.lsl, span)],
+        ['USL', fmtAxis(s.usl, span)],
+        ['Tolerance', fmtAxis(s.usl - s.lsl, span)]
+      ];
+      if (s.hasTgt) hitTracks[0].rows.push(['Target', fmtAxis(s.target, span)]);
+    } else if (s.hasLsl || s.hasUsl) {
+      ctx.strokeStyle = p.green;
+      ctx.lineWidth = 2;
+      const sx = s.hasLsl ? xScale(s.lsl) : pad.l;
+      const ex = s.hasUsl ? xScale(s.usl) : pad.l + pw;
+      ctx.fillStyle = p.specFill;
+      ctx.fillRect(sx, y0 - barH / 2, ex - sx, barH);
+      ctx.beginPath();
+      ctx.moveTo(sx, y0 - barH / 2);
+      ctx.lineTo(ex, y0 - barH / 2);
+      ctx.moveTo(sx, y0 + barH / 2);
+      ctx.lineTo(ex, y0 + barH / 2);
+      ctx.stroke();
+      hitTracks[0].rows = [];
+      if (s.hasLsl) hitTracks[0].rows.push(['LSL', fmtAxis(s.lsl, span)]);
+      if (s.hasUsl) hitTracks[0].rows.push(['USL', fmtAxis(s.usl, span)]);
+      if (s.hasTgt) hitTracks[0].rows.push(['Target', fmtAxis(s.target, span)]);
+    } else {
+      ctx.fillStyle = p.mutedText;
+      ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('No specification limits', pad.l + pw / 2, y0);
+      hitTracks[0].rows = [['Limits', 'Not set']];
+    }
+
+    // Track 1: Observed Box Plot
+    const y1 = pad.t + 1.5 * rowH;
+    const minX = xScale(s.min);
+    const maxX = xScale(s.max);
+    const q1X = xScale(s.diag.q1);
+    const q3X = xScale(s.diag.q3);
+    const medX = xScale(s.med);
+    const muX = xScale(s.mu);
+
+    // Whiskers
+    ctx.strokeStyle = p.labelText;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(minX, y1);
+    ctx.lineTo(maxX, y1);
+    ctx.moveTo(minX, y1 - barH * 0.38);
+    ctx.lineTo(minX, y1 + barH * 0.38);
+    ctx.moveTo(maxX, y1 - barH * 0.38);
+    ctx.lineTo(maxX, y1 + barH * 0.38);
+    ctx.stroke();
+
+    // IQR Box
+    ctx.fillStyle = p.boxFill;
+    ctx.strokeStyle = p.accent;
+    ctx.lineWidth = 1.6;
+    ctx.fillRect(q1X, y1 - barH / 2, Math.max(1, q3X - q1X), barH);
+    ctx.strokeRect(q1X, y1 - barH / 2, Math.max(1, q3X - q1X), barH);
+
+    // Median line
+    ctx.strokeStyle = p.labelText;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(medX, y1 - barH / 2);
+    ctx.lineTo(medX, y1 + barH / 2);
+    ctx.stroke();
+
+    // Mean diamond
+    ctx.fillStyle = p.green;
+    ctx.beginPath();
+    ctx.moveTo(muX, y1 - 5);
+    ctx.lineTo(muX + 5, y1);
+    ctx.lineTo(muX, y1 + 5);
+    ctx.lineTo(muX - 5, y1);
+    ctx.closePath();
+    ctx.fill();
+
+    // OOS dots
+    for (let i = 0; i < s.vals.length; i++) {
+      const v = s.vals[i];
+      if ((s.hasLsl && v < s.lsl) || (s.hasUsl && v > s.usl)) {
+        ctx.beginPath();
+        ctx.arc(xScale(v), y1, 3, 0, Math.PI * 2);
+        ctx.fillStyle = p.red;
+        ctx.fill();
+      }
+    }
+    hitTracks[1].rows = [
+      ['Min / Max', fmtAxis(s.min, span) + ' / ' + fmtAxis(s.max, span)],
+      ['Q1 / Q3', fmtAxis(s.diag.q1, span) + ' / ' + fmtAxis(s.diag.q3, span)],
+      ['Median', fmtAxis(s.med, span)],
+      ['Mean', fmtAxis(s.mu, span)]
+    ];
+
+    // Track 2: Within ±3σ
+    const y2 = pad.t + 2.5 * rowH;
+    if (Number.isFinite(wLow) && Number.isFinite(wHigh)) {
+      const wx0 = xScale(wLow);
+      const wx1 = xScale(wHigh);
+      ctx.fillStyle = p.withinBand;
+      ctx.fillRect(wx0, y2 - barH / 2, Math.max(2, wx1 - wx0), barH);
+      ctx.strokeStyle = p.cyan;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(wx0, y2 - barH / 2, Math.max(2, wx1 - wx0), barH);
+      ctx.beginPath();
+      ctx.moveTo(muX, y2 - barH / 2);
+      ctx.lineTo(muX, y2 + barH / 2);
+      ctx.stroke();
+      hitTracks[2].rows = [
+        ['Lower (−3σw)', fmtAxis(wLow, span)],
+        ['Upper (+3σw)', fmtAxis(wHigh, span)],
+        ['Spread (6σw)', fmtAxis(6 * s.sigmaW, span)]
+      ];
+    }
+
+    // Track 3: Overall ±3σ
+    const y3 = pad.t + 3.5 * rowH;
+    if (Number.isFinite(oLow) && Number.isFinite(oHigh)) {
+      const ox0 = xScale(oLow);
+      const ox1 = xScale(oHigh);
+      ctx.fillStyle = p.overallBand;
+      ctx.fillRect(ox0, y3 - barH / 2, Math.max(2, ox1 - ox0), barH);
+      ctx.strokeStyle = p.yellow;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(ox0, y3 - barH / 2, Math.max(2, ox1 - ox0), barH);
+      ctx.beginPath();
+      ctx.moveTo(muX, y3 - barH / 2);
+      ctx.lineTo(muX, y3 + barH / 2);
+      ctx.stroke();
+      hitTracks[3].rows = [
+        ['Lower (−3s)', fmtAxis(oLow, span)],
+        ['Upper (+3s)', fmtAxis(oHigh, span)],
+        ['Spread (6s)', fmtAxis(6 * s.sd, span)]
+      ];
+    }
+
+    // X axis labels
+    ctx.fillStyle = p.axisText;
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const xTicks = w < 480 ? 4 : 6;
+    for (let i = 0; i <= xTicks; i++) {
+      const v = xMin + (i / xTicks) * span;
+      ctx.fillText(fmtAxis(v, span), xScale(v), pad.t + ph + 7);
+    }
+
+    chartMeta.spreadChart = { pad: pad, pw: pw, ph: ph, tracks: hitTracks };
+  }
+
+  function drawRunChart(s, hoverIdx) {
+    const { ctx, w, h } = setupCanvas(runCanvas);
+    const p = getThemePalette();
+    ctx.clearRect(0, 0, w, h);
+    const pad = { t: 16, r: 14, b: 30, l: 54 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+
+    ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, w, h);
 
     if (!s.vals || s.vals.length < 1) {
-      ctx.fillStyle = '#8b9bb4';
-      ctx.font = '13px system-ui,sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('No data', w / 2, h / 2);
+      chartMeta.runChart = null;
+      drawEmpty(ctx, w, h, 'No data', p);
       return;
     }
 
     const vals = s.vals;
-    let yMin = s.min;
-    let yMax = s.max;
+    let yMin = Number.isFinite(s.min) ? s.min : vals[0];
+    let yMax = Number.isFinite(s.max) ? s.max : vals[0];
     if (s.hasLsl) { yMin = Math.min(yMin, s.lsl); yMax = Math.max(yMax, s.lsl); }
     if (s.hasUsl) { yMin = Math.min(yMin, s.usl); yMax = Math.max(yMax, s.usl); }
     if (s.hasTgt) { yMin = Math.min(yMin, s.target); yMax = Math.max(yMax, s.target); }
     if (Number.isFinite(s.mu)) { yMin = Math.min(yMin, s.mu); yMax = Math.max(yMax, s.mu); }
+    if (uiPrefs.showControlLimits && Number.isFinite(s.diag.iLcl) && Number.isFinite(s.diag.iUcl)) {
+      yMin = Math.min(yMin, s.diag.iLcl);
+      yMax = Math.max(yMax, s.diag.iUcl);
+    }
     const range = yMax - yMin || 1;
     yMin -= range * 0.08;
     yMax += range * 0.08;
+    const span = yMax - yMin;
 
-    const xScale = (i) => pad.l + (vals.length === 1 ? pw / 2 : (i / (vals.length - 1)) * pw);
-    const yScale = (v) => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+    const xScale = function (i) { return pad.l + (vals.length === 1 ? pw / 2 : (i / (vals.length - 1)) * pw); };
+    const yScale = function (v) { return pad.t + ph - ((v - yMin) / span) * ph; };
+
+    // Out-of-spec shading
+    if (s.hasUsl) {
+      const uy = yScale(s.usl);
+      ctx.fillStyle = p.oosFill;
+      ctx.fillRect(pad.l, pad.t, pw, Math.max(0, Math.min(ph, uy - pad.t)));
+    }
+    if (s.hasLsl) {
+      const ly = yScale(s.lsl);
+      const top = Math.max(pad.t, Math.min(pad.t + ph, ly));
+      ctx.fillStyle = p.oosFill;
+      ctx.fillRect(pad.l, top, pw, Math.max(0, pad.t + ph - top));
+    }
 
     // Grid
-    ctx.strokeStyle = '#243044';
+    ctx.strokeStyle = p.grid;
     ctx.lineWidth = 1;
     const ticks = 5;
-    ctx.font = '11px system-ui,sans-serif';
-    ctx.fillStyle = '#8b9bb4';
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillStyle = p.axisText;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'middle';
     for (let i = 0; i <= ticks; i++) {
-      const v = yMin + (i / ticks) * (yMax - yMin);
+      const v = yMin + (i / ticks) * span;
       const y = yScale(v);
       ctx.beginPath();
       ctx.moveTo(pad.l, y);
       ctx.lineTo(pad.l + pw, y);
       ctx.stroke();
-      ctx.fillText(v.toFixed(2), pad.l - 6, y);
+      ctx.fillText(fmtAxis(v, span), pad.l - 7, y);
     }
 
-    function hLine(val, color, dash) {
+    function hLine(val, color, dash, width) {
       if (!Number.isFinite(val)) return;
       const y = yScale(val);
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = width || 1.4;
       ctx.setLineDash(dash || []);
       ctx.beginPath();
       ctx.moveTo(pad.l, y);
@@ -1183,14 +1722,29 @@ footer {
       ctx.setLineDash([]);
     }
 
-    if (s.hasLsl) hLine(s.lsl, '#ef4444', [4, 3]);
-    if (s.hasUsl) hLine(s.usl, '#ef4444', [4, 3]);
-    if (s.hasTgt) hLine(s.target, '#3b82f6', [6, 3]);
-    if (Number.isFinite(s.mu)) hLine(s.mu, '#eab308', []);
+    if (uiPrefs.showControlLimits && Number.isFinite(s.diag.iLcl) && Number.isFinite(s.diag.iUcl)) {
+      hLine(s.diag.iUcl, p.cyan, [3, 3], 1.3);
+      hLine(s.diag.iLcl, p.cyan, [3, 3], 1.3);
+    }
+    if (s.hasLsl) hLine(s.lsl, p.red, [4, 3], 1.4);
+    if (s.hasUsl) hLine(s.usl, p.red, [4, 3], 1.4);
+    if (s.hasTgt) hLine(s.target, p.accent, [6, 3], 1.3);
+    if (Number.isFinite(s.mu)) hLine(s.mu, p.yellow, [], 1.5);
 
-    // Line
-    ctx.strokeStyle = '#8b9bb4';
-    ctx.lineWidth = 1.2;
+    // Crosshair for hover
+    if (hoverIdx >= 0 && hoverIdx < vals.length) {
+      const hx = xScale(hoverIdx);
+      ctx.strokeStyle = p.crosshair;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, pad.t);
+      ctx.lineTo(hx, pad.t + ph);
+      ctx.stroke();
+    }
+
+    // Series line
+    ctx.strokeStyle = p.line;
+    ctx.lineWidth = 1.25;
     ctx.beginPath();
     for (let i = 0; i < vals.length; i++) {
       const x = xScale(i);
@@ -1200,38 +1754,177 @@ footer {
     ctx.stroke();
 
     // Points
+    const pts = [];
     for (let i = 0; i < vals.length; i++) {
       const v = vals[i];
       const out = (s.hasLsl && v < s.lsl) || (s.hasUsl && v > s.usl);
+      const x = xScale(i);
+      const y = yScale(v);
+      const isHover = i === hoverIdx;
+      if (isHover) {
+        ctx.beginPath();
+        ctx.arc(x, y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = out ? 'rgba(239,68,68,0.28)' : 'rgba(34,197,94,0.28)';
+        ctx.fill();
+      }
       ctx.beginPath();
-      ctx.arc(xScale(i), yScale(v), 3.5, 0, Math.PI * 2);
-      ctx.fillStyle = out ? '#ef4444' : '#22c55e';
+      ctx.arc(x, y, isHover ? 4.5 : 3.3, 0, Math.PI * 2);
+      ctx.fillStyle = out ? p.red : p.green;
       ctx.fill();
+      pts.push({ x: x, y: y, idx: i, val: v, out: out });
     }
 
-    // Axis labels
-    ctx.fillStyle = '#8b9bb4';
-    ctx.font = '11px system-ui,sans-serif';
+    // X axis label
+    ctx.fillStyle = p.axisText;
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
-    ctx.fillText('Observation order', pad.l + pw / 2, h - 14);
+    ctx.fillText('Observation order (1–' + vals.length + ')', pad.l + pw / 2, h - 16);
+
+    chartMeta.runChart = { pad: pad, pw: pw, ph: ph, pts: pts, span: span };
   }
 
-  function drawHistChart(s) {
-    const { ctx, w, h } = setupCanvas(histCanvas);
+  function drawMrChart(s, hoverIdx) {
+    const { ctx, w, h } = setupCanvas(mrCanvas);
+    const p = getThemePalette();
     ctx.clearRect(0, 0, w, h);
-    const pad = { t: 16, r: 12, b: 28, l: 40 };
+    const pad = { t: 16, r: 14, b: 30, l: 54 };
     const pw = w - pad.l - pad.r;
     const ph = h - pad.t - pad.b;
 
-    ctx.fillStyle = '#0d1117';
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const mr = s.diag.mrSeries;
+    if (!mr || mr.length < 1) {
+      chartMeta.mrChart = null;
+      drawEmpty(ctx, w, h, 'Need ≥ 2 values', p);
+      return;
+    }
+
+    const mrMax = Math.max.apply(null, mr);
+    const ucl = Number.isFinite(s.diag.mrUcl) ? s.diag.mrUcl : 0;
+    const yMin = 0;
+    const yMax = Math.max(mrMax, ucl) * 1.12 || 1;
+    const span = yMax - yMin;
+
+    const xScale = function (i) { return pad.l + (mr.length === 1 ? pw / 2 : (i / (mr.length - 1)) * pw); };
+    const yScale = function (v) { return pad.t + ph - ((v - yMin) / span) * ph; };
+
+    // Shading above UCL
+    if (ucl > 0) {
+      const uy = yScale(ucl);
+      ctx.fillStyle = p.oosFill;
+      ctx.fillRect(pad.l, pad.t, pw, Math.max(0, Math.min(ph, uy - pad.t)));
+    }
+
+    // Grid
+    ctx.strokeStyle = p.grid;
+    ctx.lineWidth = 1;
+    const ticks = 5;
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillStyle = p.axisText;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let i = 0; i <= ticks; i++) {
+      const v = yMin + (i / ticks) * span;
+      const y = yScale(v);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + pw, y);
+      ctx.stroke();
+      ctx.fillText(fmtAxis(v, span), pad.l - 7, y);
+    }
+
+    // MR-bar and UCL lines
+    if (Number.isFinite(s.mrBar)) {
+      const my = yScale(s.mrBar);
+      ctx.strokeStyle = p.yellow;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(pad.l, my);
+      ctx.lineTo(pad.l + pw, my);
+      ctx.stroke();
+    }
+    if (ucl > 0) {
+      const uy = yScale(ucl);
+      ctx.strokeStyle = p.red;
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, uy);
+      ctx.lineTo(pad.l + pw, uy);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    // Hover crosshair
+    if (hoverIdx >= 0 && hoverIdx < mr.length) {
+      const hx = xScale(hoverIdx);
+      ctx.strokeStyle = p.crosshair;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(hx, pad.t);
+      ctx.lineTo(hx, pad.t + ph);
+      ctx.stroke();
+    }
+
+    // Series line
+    ctx.strokeStyle = p.line;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    for (let i = 0; i < mr.length; i++) {
+      const x = xScale(i);
+      const y = yScale(mr[i]);
+      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+
+    // Points
+    const pts = [];
+    for (let i = 0; i < mr.length; i++) {
+      const v = mr[i];
+      const out = s.mrBar > 0 && v > ucl;
+      const x = xScale(i);
+      const y = yScale(v);
+      const isHover = i === hoverIdx;
+      if (isHover) {
+        ctx.beginPath();
+        ctx.arc(x, y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = out ? 'rgba(239,68,68,0.28)' : 'rgba(56,189,248,0.28)';
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, isHover ? 4.5 : 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = out ? p.red : p.cyan;
+      ctx.fill();
+      pts.push({ x: x, y: y, idx: i, val: v, out: out });
+    }
+
+    // X axis label
+    ctx.fillStyle = p.axisText;
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Observation pair (2–' + s.n + ')', pad.l + pw / 2, h - 16);
+
+    chartMeta.mrChart = { pad: pad, pw: pw, ph: ph, pts: pts, span: span };
+  }
+
+  function drawHistChart(s, hoverIdx) {
+    const { ctx, w, h } = setupCanvas(histCanvas);
+    const p = getThemePalette();
+    ctx.clearRect(0, 0, w, h);
+    const pad = { t: 16, r: 14, b: 30, l: 42 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+
+    ctx.fillStyle = p.bg;
     ctx.fillRect(0, 0, w, h);
 
     if (!s.vals || s.vals.length < 2) {
-      ctx.fillStyle = '#8b9bb4';
-      ctx.font = '13px system-ui,sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText('Need ≥ 2 values', w / 2, h / 2);
+      chartMeta.histChart = null;
+      drawEmpty(ctx, w, h, 'Need ≥ 2 values', p);
       return;
     }
 
@@ -1253,7 +1946,8 @@ footer {
     const dataRange = xMax - xMin || 1;
     xMin -= dataRange * 0.05;
     xMax += dataRange * 0.05;
-    const binWidth = (xMax - xMin) / k;
+    const span = xMax - xMin;
+    const binWidth = span / k;
 
     const counts = new Array(k).fill(0);
     for (let i = 0; i < n; i++) {
@@ -1264,47 +1958,84 @@ footer {
     }
     const maxCount = Math.max.apply(null, counts) || 1;
 
-    const xScale = (v) => pad.l + ((v - xMin) / (xMax - xMin)) * pw;
-    const yScale = (c) => pad.t + ph - (c / maxCount) * ph * 0.92;
+    // Account for peak of normal curves so neither curve clips at top
+    let yTopVal = maxCount;
+    const area = n * binWidth;
+    if (s.sd > 0) {
+      yTopVal = Math.max(yTopVal, (area / (s.sd * Math.sqrt(2 * Math.PI))) * 0.96);
+    }
+    if (s.sigmaW > 0) {
+      yTopVal = Math.max(yTopVal, (area / (s.sigmaW * Math.sqrt(2 * Math.PI))) * 0.96);
+    }
+
+    const xScale = function (v) { return pad.l + ((v - xMin) / span) * pw; };
+    const yScale = function (c) { return pad.t + ph - (c / yTopVal) * ph * 0.92; };
+
+    // Horizontal grid
+    ctx.strokeStyle = p.grid;
+    ctx.lineWidth = 1;
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillStyle = p.axisText;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const yTicks = 4;
+    for (let i = 0; i <= yTicks; i++) {
+      const c = (i / yTicks) * yTopVal;
+      const y = yScale(c);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + pw, y);
+      ctx.stroke();
+      ctx.fillText(Math.round(c).toString(), pad.l - 6, y);
+    }
 
     // Bars
+    const bars = [];
     for (let i = 0; i < k; i++) {
-      const x0 = xScale(xMin + i * binWidth);
-      const x1 = xScale(xMin + (i + 1) * binWidth);
+      const lo = xMin + i * binWidth;
+      const hi = xMin + (i + 1) * binWidth;
+      const x0 = xScale(lo);
+      const x1 = xScale(hi);
       const y = yScale(counts[i]);
       const bh = pad.t + ph - y;
-      ctx.fillStyle = 'rgba(59,130,246,0.45)';
-      ctx.strokeStyle = 'rgba(59,130,246,0.8)';
+      ctx.fillStyle = i === hoverIdx ? p.barHover : p.barFill;
+      ctx.strokeStyle = p.barStroke;
       ctx.lineWidth = 1;
       ctx.fillRect(x0, y, Math.max(1, x1 - x0 - 1), bh);
       ctx.strokeRect(x0, y, Math.max(1, x1 - x0 - 1), bh);
+      bars.push({ x0: x0, x1: x1, lo: lo, hi: hi, count: counts[i], pct: (counts[i] / n) * 100 });
     }
 
-    // Normal curve overlay scaled to histogram
-    if (s.sd > 0 && Number.isFinite(s.mu)) {
-      const area = n * binWidth;
-      ctx.strokeStyle = '#eab308';
-      ctx.lineWidth = 2;
+    function drawNormalCurve(sigma, color, dash) {
+      if (!(sigma > 0) || !Number.isFinite(s.mu)) return;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.9;
+      ctx.setLineDash(dash || []);
       ctx.beginPath();
       const steps = 120;
       for (let i = 0; i <= steps; i++) {
-        const x = xMin + (i / steps) * (xMax - xMin);
-        const z = (x - s.mu) / s.sd;
-        const dens = Math.exp(-0.5 * z * z) / (s.sd * Math.sqrt(2 * Math.PI));
+        const x = xMin + (i / steps) * span;
+        const z = (x - s.mu) / sigma;
+        const dens = Math.exp(-0.5 * z * z) / (sigma * Math.sqrt(2 * Math.PI));
         const yCount = dens * area;
         const px = xScale(x);
         const py = yScale(yCount);
         if (i === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
       }
       ctx.stroke();
+      ctx.setLineDash([]);
     }
+
+    // Overall and Within normal curve overlays
+    drawNormalCurve(s.sd, p.yellow, []);
+    drawNormalCurve(s.sigmaW, p.cyan, [5, 3]);
 
     function vLine(val, color, dash) {
       if (!Number.isFinite(val)) return;
       const x = xScale(val);
       if (x < pad.l || x > pad.l + pw) return;
       ctx.strokeStyle = color;
-      ctx.lineWidth = 1.5;
+      ctx.lineWidth = 1.4;
       ctx.setLineDash(dash || []);
       ctx.beginPath();
       ctx.moveTo(x, pad.t);
@@ -1313,21 +2044,151 @@ footer {
       ctx.setLineDash([]);
     }
 
-    if (s.hasLsl) vLine(s.lsl, '#ef4444', [4, 3]);
-    if (s.hasUsl) vLine(s.usl, '#ef4444', [4, 3]);
-    if (s.hasTgt) vLine(s.target, '#3b82f6', [6, 3]);
-    if (Number.isFinite(s.mu)) vLine(s.mu, '#22c55e', []);
+    if (s.hasLsl) vLine(s.lsl, p.red, [4, 3]);
+    if (s.hasUsl) vLine(s.usl, p.red, [4, 3]);
+    if (s.hasTgt) vLine(s.target, p.accent, [6, 3]);
+    if (Number.isFinite(s.mu)) vLine(s.mu, p.green, []);
 
     // X axis labels
-    ctx.fillStyle = '#8b9bb4';
-    ctx.font = '11px system-ui,sans-serif';
+    ctx.fillStyle = p.axisText;
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'top';
     const labelCount = 5;
     for (let i = 0; i <= labelCount; i++) {
-      const v = xMin + (i / labelCount) * (xMax - xMin);
-      ctx.fillText(v.toFixed(1), xScale(v), pad.t + ph + 6);
+      const v = xMin + (i / labelCount) * span;
+      ctx.fillText(fmtAxis(v, span), xScale(v), pad.t + ph + 7);
     }
+
+    chartMeta.histChart = { pad: pad, pw: pw, ph: ph, bars: bars, span: span };
+  }
+
+  function drawQqChart(s, hoverIdx) {
+    const { ctx, w, h } = setupCanvas(qqCanvas);
+    const p = getThemePalette();
+    ctx.clearRect(0, 0, w, h);
+    const pad = { t: 16, r: 14, b: 30, l: 54 };
+    const pw = w - pad.l - pad.r;
+    const ph = h - pad.t - pad.b;
+
+    ctx.fillStyle = p.bg;
+    ctx.fillRect(0, 0, w, h);
+
+    const qp = s.diag.qqPoints;
+    if (!qp || qp.length < 2) {
+      chartMeta.qqChart = null;
+      drawEmpty(ctx, w, h, 'Need ≥ 2 values', p);
+      return;
+    }
+
+    let zMin = qp[0].z;
+    let zMax = qp[qp.length - 1].z;
+    const zPad = (zMax - zMin || 1) * 0.08;
+    zMin -= zPad;
+    zMax += zPad;
+    const zSpan = zMax - zMin;
+
+    let yMin = s.min;
+    let yMax = s.max;
+    if (s.sd > 0 && Number.isFinite(s.mu)) {
+      yMin = Math.min(yMin, s.mu + s.sd * zMin);
+      yMax = Math.max(yMax, s.mu + s.sd * zMax);
+    }
+    const yRange = yMax - yMin || 1;
+    yMin -= yRange * 0.06;
+    yMax += yRange * 0.06;
+    const ySpan = yMax - yMin;
+
+    const xScale = function (z) { return pad.l + ((z - zMin) / zSpan) * pw; };
+    const yScale = function (v) { return pad.t + ph - ((v - yMin) / ySpan) * ph; };
+
+    // Grid (Y)
+    ctx.strokeStyle = p.grid;
+    ctx.lineWidth = 1;
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.fillStyle = p.axisText;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    const yTicks = 5;
+    for (let i = 0; i <= yTicks; i++) {
+      const v = yMin + (i / yTicks) * ySpan;
+      const y = yScale(v);
+      ctx.beginPath();
+      ctx.moveTo(pad.l, y);
+      ctx.lineTo(pad.l + pw, y);
+      ctx.stroke();
+      ctx.fillText(fmtAxis(v, ySpan), pad.l - 7, y);
+    }
+
+    // Grid (X)
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    const xTicks = 5;
+    for (let i = 0; i <= xTicks; i++) {
+      const z = zMin + (i / xTicks) * zSpan;
+      const x = xScale(z);
+      ctx.beginPath();
+      ctx.moveTo(x, pad.t);
+      ctx.lineTo(x, pad.t + ph);
+      ctx.stroke();
+    }
+
+    // Theoretical normal line
+    ctx.strokeStyle = p.yellow;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    if (s.sd > 0 && Number.isFinite(s.mu)) {
+      ctx.moveTo(xScale(zMin), yScale(s.mu + s.sd * zMin));
+      ctx.lineTo(xScale(zMax), yScale(s.mu + s.sd * zMax));
+    } else if (Number.isFinite(s.mu)) {
+      const ly = yScale(s.mu);
+      ctx.moveTo(pad.l, ly);
+      ctx.lineTo(pad.l + pw, ly);
+    }
+    ctx.stroke();
+
+    // Hover crosshair
+    if (hoverIdx >= 0 && hoverIdx < qp.length) {
+      const hp = qp[hoverIdx];
+      ctx.strokeStyle = p.crosshair;
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(xScale(hp.z), pad.t);
+      ctx.lineTo(xScale(hp.z), pad.t + ph);
+      ctx.moveTo(pad.l, yScale(hp.x));
+      ctx.lineTo(pad.l + pw, yScale(hp.x));
+      ctx.stroke();
+    }
+
+    // Points
+    const pts = [];
+    for (let i = 0; i < qp.length; i++) {
+      const d = qp[i];
+      const out = (s.hasLsl && d.x < s.lsl) || (s.hasUsl && d.x > s.usl);
+      const x = xScale(d.z);
+      const y = yScale(d.x);
+      const isHover = i === hoverIdx;
+      if (isHover) {
+        ctx.beginPath();
+        ctx.arc(x, y, 7, 0, Math.PI * 2);
+        ctx.fillStyle = out ? 'rgba(239,68,68,0.28)' : 'rgba(56,189,248,0.28)';
+        ctx.fill();
+      }
+      ctx.beginPath();
+      ctx.arc(x, y, isHover ? 4.5 : 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = out ? p.red : p.cyan;
+      ctx.fill();
+      pts.push({ x: x, y: y, rank: d.rank, val: d.x, z: d.z, expected: d.expected, out: out });
+    }
+
+    // X axis label
+    ctx.fillStyle = p.axisText;
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+    ctx.fillText('Theoretical quantile (z)', pad.l + pw / 2, h - 16);
+
+    chartMeta.qqChart = { pad: pad, pw: pw, ph: ph, pts: pts, span: ySpan, n: qp.length };
   }
 
   function buildSummary() {
@@ -1529,12 +2390,26 @@ footer {
     reader.readAsText(f);
   }
 
+  function applyControlLimitsUi() {
+    const active = Boolean(uiPrefs.showControlLimits);
+    btnToggleLimits.setAttribute('aria-pressed', active ? 'true' : 'false');
+    btnToggleLimits.classList.toggle('active', active);
+  }
+
   btnTheme.addEventListener('click', function () {
     applyTheme(uiPrefs.theme === 'light' ? 'dark' : 'light');
     saveUiPrefs();
     if (lastState) {
-      drawRunChart(lastState);
-      drawHistChart(lastState);
+      drawAllCharts(lastState);
+    }
+  });
+
+  btnToggleLimits.addEventListener('click', function () {
+    uiPrefs.showControlLimits = !uiPrefs.showControlLimits;
+    applyControlLimitsUi();
+    saveUiPrefs();
+    if (lastState) {
+      drawRunChart(lastState, hoverState.runChart);
     }
   });
 
@@ -1641,13 +2516,222 @@ footer {
     targetEl.addEventListener(evt, handleInputChange);
   });
 
+  function hideTooltip() {
+    tooltipEl.hidden = true;
+    tooltipEl.textContent = '';
+  }
+
+  function showTooltip(clientX, clientY, title, rows) {
+    tooltipEl.textContent = '';
+    const t = document.createElement('div');
+    t.className = 'tt-title';
+    t.textContent = title;
+    tooltipEl.appendChild(t);
+    for (let i = 0; i < rows.length; i++) {
+      const r = document.createElement('div');
+      r.className = 'tt-row';
+      const k = document.createElement('span');
+      k.className = 'tt-key';
+      k.textContent = rows[i][0];
+      const v = document.createElement('span');
+      v.className = 'tt-val' + (rows[i][2] ? ' ' + rows[i][2] : '');
+      v.textContent = rows[i][1];
+      r.appendChild(k);
+      r.appendChild(v);
+      tooltipEl.appendChild(r);
+    }
+    tooltipEl.hidden = false;
+    const rect = tooltipEl.getBoundingClientRect();
+    let left = clientX + 14;
+    let top = clientY - rect.height - 10;
+    if (left + rect.width > window.innerWidth - 10) {
+      left = clientX - rect.width - 14;
+    }
+    if (left < 10) left = 10;
+    if (top < 10) top = clientY + 14;
+    if (top + rect.height > window.innerHeight - 10) {
+      top = window.innerHeight - rect.height - 10;
+    }
+    tooltipEl.style.left = left + 'px';
+    tooltipEl.style.top = top + 'px';
+  }
+
+  function drawSingleChart(id, s, hoverIdx) {
+    if (!s) return;
+    if (id === 'spreadChart') drawSpreadChart(s, hoverIdx);
+    else if (id === 'runChart') drawRunChart(s, hoverIdx);
+    else if (id === 'mrChart') drawMrChart(s, hoverIdx);
+    else if (id === 'histChart') drawHistChart(s, hoverIdx);
+    else if (id === 'qqChart') drawQqChart(s, hoverIdx);
+  }
+
+  function bindChartHover(canvas, id) {
+    canvas.addEventListener('mousemove', function (e) {
+      const s = lastState;
+      const meta = chartMeta[id];
+      if (!s || !meta) {
+        hideTooltip();
+        return;
+      }
+      const rect = canvas.getBoundingClientRect();
+      const mx = e.clientX - rect.left;
+      const my = e.clientY - rect.top;
+      const pad = meta.pad;
+      if (mx < pad.l || mx > pad.l + meta.pw || my < pad.t || my > pad.t + meta.ph) {
+        if (hoverState[id] !== -1) {
+          hoverState[id] = -1;
+          drawSingleChart(id, s, -1);
+        }
+        hideTooltip();
+        return;
+      }
+
+      if (id === 'spreadChart') {
+        let hit = -1;
+        for (let i = 0; i < meta.tracks.length; i++) {
+          const tr = meta.tracks[i];
+          if (my >= tr.yTop && my <= tr.yBot) {
+            hit = i;
+            break;
+          }
+        }
+        if (hit !== hoverState[id]) {
+          hoverState[id] = hit;
+          drawSpreadChart(s, hit);
+        }
+        if (hit >= 0 && meta.tracks[hit].rows && meta.tracks[hit].rows.length) {
+          showTooltip(e.clientX, e.clientY, meta.tracks[hit].label, meta.tracks[hit].rows);
+        } else {
+          hideTooltip();
+        }
+        return;
+      }
+
+      if (id === 'histChart') {
+        let hit = -1;
+        for (let i = 0; i < meta.bars.length; i++) {
+          const b = meta.bars[i];
+          if (mx >= b.x0 && mx <= b.x1) {
+            hit = i;
+            break;
+          }
+        }
+        if (hit !== hoverState[id]) {
+          hoverState[id] = hit;
+          drawHistChart(s, hit);
+        }
+        if (hit >= 0) {
+          const b = meta.bars[hit];
+          const rangeText = '[' + fmtAxis(b.lo, meta.span) + ', ' + fmtAxis(b.hi, meta.span) + ')';
+          showTooltip(e.clientX, e.clientY, 'Bin ' + rangeText, [
+            ['Count', String(b.count)],
+            ['Share', b.pct.toFixed(1) + '%']
+          ]);
+        } else {
+          hideTooltip();
+        }
+        return;
+      }
+
+      // Nearest point hit-test for runChart, mrChart, qqChart
+      let bestIdx = -1;
+      let bestDist = Infinity;
+      for (let i = 0; i < meta.pts.length; i++) {
+        const pt = meta.pts[i];
+        const dx = mx - pt.x;
+        const dy = my - pt.y;
+        const d = id === 'qqChart' ? Math.hypot(dx, dy) : Math.abs(dx);
+        if (d < bestDist) {
+          bestDist = d;
+          bestIdx = i;
+        }
+      }
+      const threshold = id === 'qqChart' ? 28 : 48;
+      if (bestIdx < 0 || bestDist > threshold) {
+        if (hoverState[id] !== -1) {
+          hoverState[id] = -1;
+          drawSingleChart(id, s, -1);
+        }
+        hideTooltip();
+        return;
+      }
+      if (bestIdx !== hoverState[id]) {
+        hoverState[id] = bestIdx;
+        drawSingleChart(id, s, bestIdx);
+      }
+      const pt = meta.pts[bestIdx];
+      if (id === 'runChart') {
+        const rows = [
+          ['Value', fmtAxis(pt.val, meta.span)],
+          ['Status', pt.out ? 'Out of spec' : 'In spec', pt.out ? 'bad' : 'ok']
+        ];
+        if (Number.isFinite(s.mu)) {
+          const dm = pt.val - s.mu;
+          rows.push(['Δ Mean', (dm >= 0 ? '+' : '') + fmtAxis(dm, meta.span)]);
+        }
+        if (s.hasTgt) {
+          const dt = pt.val - s.target;
+          rows.push(['Δ Target', (dt >= 0 ? '+' : '') + fmtAxis(dt, meta.span)]);
+        }
+        showTooltip(e.clientX, e.clientY, 'Observation #' + (pt.idx + 1), rows);
+      } else if (id === 'mrChart') {
+        const rows = [
+          ['MR |Δx|', fmtAxis(pt.val, meta.span)],
+          ['Status', pt.out ? 'Above UCL' : 'In control', pt.out ? 'bad' : 'ok']
+        ];
+        showTooltip(e.clientX, e.clientY, 'Obs #' + (pt.idx + 1) + ' → #' + (pt.idx + 2), rows);
+      } else if (id === 'qqChart') {
+        const rows = [
+          ['Observed', fmtAxis(pt.val, meta.span)],
+          ['Expected', fmtAxis(pt.expected, meta.span)],
+          ['z-score', pt.z.toFixed(3)]
+        ];
+        showTooltip(e.clientX, e.clientY, 'Rank #' + pt.rank + ' / ' + meta.n, rows);
+      }
+    });
+
+    canvas.addEventListener('mouseleave', function () {
+      if (hoverState[id] !== -1) {
+        hoverState[id] = -1;
+        drawSingleChart(id, lastState, -1);
+      }
+      hideTooltip();
+    });
+  }
+
+  bindChartHover(spreadCanvas, 'spreadChart');
+  bindChartHover(runCanvas, 'runChart');
+  bindChartHover(mrCanvas, 'mrChart');
+  bindChartHover(histCanvas, 'histChart');
+  bindChartHover(qqCanvas, 'qqChart');
+
+  const exportButtons = document.querySelectorAll('[data-export]');
+  for (let i = 0; i < exportButtons.length; i++) {
+    exportButtons[i].addEventListener('click', function () {
+      const targetId = this.getAttribute('data-export');
+      const canvas = document.getElementById(targetId);
+      if (!canvas || !lastState) return;
+      hideTooltip();
+      drawSingleChart(targetId, lastState, -1);
+      const url = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'cpk-' + targetId + '.png';
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      if (hoverState[targetId] !== -1) {
+        drawSingleChart(targetId, lastState, hoverState[targetId]);
+      }
+    });
+  }
+
   let resizeTimer;
   window.addEventListener('resize', function () {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(function () {
       if (lastState) {
-        drawRunChart(lastState);
-        drawHistChart(lastState);
+        drawAllCharts(lastState);
       }
     }, 100);
   });
@@ -1657,6 +2741,7 @@ footer {
 
   loadUiPrefs();
   applyTheme(uiPrefs.theme);
+  applyControlLimitsUi();
   restoreState();
   compute();
 })();
