@@ -327,6 +327,11 @@ footer {
   const runCanvas = document.getElementById('runChart');
   const histCanvas = document.getElementById('histChart');
 
+  const STORAGE_KEY = 'cpk-calculator:v1';
+  const STORAGE_VERSION = 1;
+  const SAVE_DEBOUNCE_MS = 500;
+  let saveTimer = null;
+
   const SAMPLE = [
     503.5, 504.4, 504.5, 505.2, 505.1, 501.1, 500.6, 502.4, 501.2, 497.1,
     497.8, 497.6, 498.0, 500.7, 501.0, 499.7, 498.2, 499.2, 500.1, 500.5,
@@ -825,12 +830,125 @@ footer {
     return lines.join('\n');
   }
 
+  function getStorage() {
+    try {
+      const storage = window.localStorage;
+      if (
+        storage &&
+        typeof storage.getItem === 'function' &&
+        typeof storage.setItem === 'function' &&
+        typeof storage.removeItem === 'function'
+      ) {
+        return storage;
+      }
+    } catch (e) {
+      return null;
+    }
+    return null;
+  }
+
+  function isValidSavedState(parsed) {
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return false;
+    }
+    if (parsed.version !== STORAGE_VERSION) {
+      return false;
+    }
+    const fields = ['data', 'lsl', 'target', 'usl'];
+    for (let i = 0; i < fields.length; i++) {
+      if (typeof parsed[fields[i]] !== 'string') return false;
+    }
+    const limits = [parsed.lsl, parsed.target, parsed.usl];
+    for (let i = 0; i < limits.length; i++) {
+      const trimmed = limits[i].trim();
+      if (trimmed !== '' && !Number.isFinite(Number(trimmed))) return false;
+    }
+    return true;
+  }
+
+  function clearSavedState() {
+    const storage = getStorage();
+    if (!storage) return;
+    try {
+      storage.removeItem(STORAGE_KEY);
+    } catch (e) {}
+  }
+
+  function saveState() {
+    const data = dataEl.value;
+    const lsl = lslEl.value;
+    const target = targetEl.value;
+    const usl = uslEl.value;
+    if (data === '' && lsl === '' && target === '' && usl === '') {
+      clearSavedState();
+      return;
+    }
+    const storage = getStorage();
+    if (!storage) return;
+    const payload = {
+      version: STORAGE_VERSION,
+      data: data,
+      lsl: lsl,
+      target: target,
+      usl: usl
+    };
+    try {
+      storage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    } catch (e) {}
+  }
+
+  function cancelPendingSave() {
+    if (saveTimer !== null) {
+      clearTimeout(saveTimer);
+      saveTimer = null;
+    }
+  }
+
+  function scheduleSave() {
+    cancelPendingSave();
+    saveTimer = setTimeout(function () {
+      saveTimer = null;
+      saveState();
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  function flushPendingSave() {
+    if (saveTimer !== null) {
+      cancelPendingSave();
+      saveState();
+    }
+  }
+
+  function restoreState() {
+    const storage = getStorage();
+    if (!storage) return;
+    let raw;
+    try {
+      raw = storage.getItem(STORAGE_KEY);
+    } catch (e) {
+      return;
+    }
+    if (!raw) return;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (e) {
+      return;
+    }
+    if (!isValidSavedState(parsed)) return;
+    dataEl.value = parsed.data;
+    lslEl.value = parsed.lsl;
+    targetEl.value = parsed.target;
+    uslEl.value = parsed.usl;
+  }
+
   document.getElementById('btnSample').addEventListener('click', function () {
     dataEl.value = SAMPLE.join('\n');
     lslEl.value = '495';
     targetEl.value = '500';
     uslEl.value = '505';
     compute();
+    scheduleSave();
   });
 
   fileInput.addEventListener('change', function () {
@@ -840,6 +958,7 @@ footer {
     reader.onload = function () {
       dataEl.value = String(reader.result || '');
       compute();
+      scheduleSave();
     };
     reader.readAsText(f);
     fileInput.value = '';
@@ -892,11 +1011,16 @@ footer {
     URL.revokeObjectURL(url);
   });
 
+  function handleInputChange() {
+    compute();
+    scheduleSave();
+  }
+
   ['input', 'change'].forEach(function (evt) {
-    dataEl.addEventListener(evt, compute);
-    lslEl.addEventListener(evt, compute);
-    uslEl.addEventListener(evt, compute);
-    targetEl.addEventListener(evt, compute);
+    dataEl.addEventListener(evt, handleInputChange);
+    lslEl.addEventListener(evt, handleInputChange);
+    uslEl.addEventListener(evt, handleInputChange);
+    targetEl.addEventListener(evt, handleInputChange);
   });
 
   let resizeTimer;
@@ -910,6 +1034,10 @@ footer {
     }, 100);
   });
 
+  window.addEventListener('beforeunload', flushPendingSave);
+  window.addEventListener('pagehide', flushPendingSave);
+
+  restoreState();
   compute();
 })();
 </script>
