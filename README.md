@@ -27,11 +27,15 @@ Click **Load sample data** to load 60 net-weight measurements of 500 g coffee ba
 - Capability indices: **Cp, Cpl, Cpu, Cpk** (within) and **Pp, Ppl, Ppu, Ppk** (overall)
 - Observed and expected % out of specification (normal approximation via erf)
 - Verdict banner: Capable (Cpk ≥ 1.33), Marginal, or Not capable
-- Run chart with LSL/USL/Target/mean lines; points colored in/out of spec
-- Histogram with sensible binning and scaled normal curve overlay
+- Process spread & Box Plot comparison against LSL/Target/USL (Within vs Overall 6σ)
+- Individuals (I) chart with LSL/USL/Target/mean lines and optional ±3σ control limits
+- Moving Range (MR) control chart with UCL (D₄ = 3.267) and out-of-control highlighting
+- Histogram with scaled Overall (s) and Within (σw) normal curve overlays
+- Normal Probability Plot (Q-Q) with Pearson correlation r
+- Interactive hover tooltips, per-chart PNG export, and CSV/TXT drag-and-drop
 - Copy summary and download CSV (value + in-spec flag)
 - Automatic localStorage persistence across page reloads, with a Clear button to reset
-- Responsive dark UI; retina-ready Canvas charts; no CDN or build step
+- Responsive Dark/Light UI; retina-ready Canvas charts; no CDN or build step
 
 ## How to use
 
